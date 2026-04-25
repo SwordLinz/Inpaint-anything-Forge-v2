@@ -1509,13 +1509,16 @@ def on_ui_tabs():
                 # We return the same sized images for both editors to ensure consistency
                 return resized_img, resized_img, gr.update(interactive=True)
             
-            # Define a JavaScript function to ensure all canvases are properly resized
+            # Debounced resize: one rAF after editor mount (avoids repeated layout / jank while drawing)
             resize_js = """
 function() {
-    // Force a resize event to ensure all canvases are properly updated
-    setTimeout(function() {
-        window.dispatchEvent(new Event('resize'));
-    }, 100);
+    if (window.__iaResizeTimer) clearTimeout(window.__iaResizeTimer);
+    window.__iaResizeTimer = setTimeout(function() {
+        window.__iaResizeTimer = null;
+        requestAnimationFrame(function() {
+            window.dispatchEvent(new Event("resize"));
+        });
+    }, 120);
     return [];
 }
 """

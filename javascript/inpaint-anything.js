@@ -287,16 +287,93 @@ onUiLoaded(async () => {
     setStyleHeight(elementIDs.ia_webui_out_image, "520px");
     setStyleHeight(elementIDs.ia_cn_out_image, "520px");
 
-    // Default config
-    //const defaultHotkeysConfig = {
-    //    canvas_hotkey_reset: "KeyR",
-    //    canvas_hotkey_fullscreen: "KeyS",
-    //};
     const HOTKEY_RESET = "r";
     const HOTKEY_FULLSCREEN = "s";
 
-    const elemData = {};
-    let activeElement;
+    /**
+     * Gradio 4 ImageEditor (pixi) draws with event.screen; the brush *preview* <span> is
+     * position:absolute using child/parent getBoundingClientRect deltas. The editor's
+     * .image-container uses flex centering, while the <span> is not a descendant of the
+     * canvas .wrap, so the preview is offset (often vertically) unless the flex layout is
+     * top/left aligned. See gradio _frontend_code/imageeditor/shared (Brush.svelte +
+     * ImageEditor.svelte). UI lives under gradio-app shadow root, so the fix must be
+     * injected there (document.head styles do not apply inside shadow).
+     */
+    (function installImageEditorLayoutFix() {
+        const id = "ia-inpaint-imageeditor-layout-fix";
+        const css = `
+#ia_sam_image .image-container,
+#ia_sel_mask .image-container {
+  align-items: flex-start !important;
+  justify-content: flex-start !important;
+  position: relative;
+}
+#ia_sam_image .wrap,
+#ia_sel_mask .wrap {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+/* Hide Gradio brush preview circle (<span>) that drifts on Forge/Gradio 4 */
+#ia_sam_image .tools-wrap > span,
+#ia_sel_mask .tools-wrap > span {
+  display: none !important;
+}
+/* Keep a stable system cursor instead of body cursor none */
+#ia_sam_image .tools-wrap,
+#ia_sam_image .wrap,
+#ia_sam_image canvas,
+#ia_sel_mask .tools-wrap,
+#ia_sel_mask .wrap,
+#ia_sel_mask canvas {
+  cursor: crosshair !important;
+}
+`;
+        const tryInject = () => {
+            const host = document.querySelector("gradio-app");
+            if (host && !host.shadowRoot) return false;
+            if (host?.shadowRoot) {
+                if (host.shadowRoot.getElementById(id)) return true;
+                const s = document.createElement("style");
+                s.id = id;
+                s.textContent = css;
+                host.shadowRoot.appendChild(s);
+                return true;
+            }
+            if (document.getElementById(id)) return true;
+            const s = document.createElement("style");
+            s.id = id;
+            s.textContent = css;
+            (document.head || document.body).appendChild(s);
+            return true;
+        };
+        if (tryInject()) return;
+        let n = 0;
+        const t = setInterval(() => {
+            if (tryInject() || ++n > 40) clearInterval(t);
+        }, 100);
+    })();
+
+    /**
+     * S/R hotkeys: avoid CSS transform fake-fullscreen; use native Fullscreen API.
+     */
+    if (!window.__iaInpaintFullscreenSync) {
+        window.__iaInpaintFullscreenSync = true;
+        const onFs = () => {
+            for (const id of ["#ia_sam_image", "#ia_sel_mask"]) {
+                const el = gradioApp().querySelector(id);
+                if (!el) continue;
+                const current = document.fullscreenElement || document.webkitFullscreenElement;
+                if (current === el) {
+                    el.style.zIndex = "998";
+                } else {
+                    el.style.zIndex = null;
+                }
+            }
+        };
+        document.addEventListener("fullscreenchange", onFs);
+        document.addEventListener("webkitfullscreenchange", onFs);
+    }
 
     function applyZoomAndPan(elemId) {
         const targetElement = gradioApp().querySelector(elemId);
@@ -308,185 +385,43 @@ onUiLoaded(async () => {
 
         targetElement.style.transformOrigin = "0 0";
 
-        elemData[elemId] = {
-            zoomLevel: 1,
-            panX: 0,
-            panY: 0,
-        };
-        let fullScreenMode = false;
-
-        // Toggle the zIndex of the target element between two values, allowing it to overlap or be overlapped by other elements
-        function toggleOverlap(forced = "") {
-            // const zIndex1 = "0";
-            const zIndex1 = null;
-            const zIndex2 = "998";
-
-            targetElement.style.zIndex = targetElement.style.zIndex !== zIndex2 ? zIndex2 : zIndex1;
-
-            if (forced === "off") {
-                targetElement.style.zIndex = zIndex1;
-            } else if (forced === "on") {
-                targetElement.style.zIndex = zIndex2;
-            }
-        }
-
-        /**
-         * This function fits the target element to the screen by calculating
-         * the required scale and offsets. It also updates the global variables
-         * zoomLevel, panX, and panY to reflect the new state.
-         */
-
-        function fitToElement() {
-            //Reset Zoom
-            targetElement.style.transform = `translate(${0}px, ${0}px) scale(${1})`;
-
-            // Get element and screen dimensions
-            const elementWidth = targetElement.offsetWidth;
-            const elementHeight = targetElement.offsetHeight;
-            const parentElement = targetElement.parentElement;
-            const screenWidth = parentElement.clientWidth;
-            const screenHeight = parentElement.clientHeight;
-
-            // Get element's coordinates relative to the parent element
-            const elementRect = targetElement.getBoundingClientRect();
-            const parentRect = parentElement.getBoundingClientRect();
-            const elementX = elementRect.x - parentRect.x;
-
-            // Calculate scale and offsets
-            const scaleX = screenWidth / elementWidth;
-            const scaleY = screenHeight / elementHeight;
-            const scale = Math.min(scaleX, scaleY);
-
-            const transformOrigin = window.getComputedStyle(targetElement).transformOrigin;
-            const [originX, originY] = transformOrigin.split(" ");
-            const originXValue = parseFloat(originX);
-            const originYValue = parseFloat(originY);
-
-            const offsetX = (screenWidth - elementWidth * scale) / 2 - originXValue * (1 - scale);
-            const offsetY = (screenHeight - elementHeight * scale) / 2.5 - originYValue * (1 - scale);
-
-            // Apply scale and offsets to the element
-            targetElement.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${scale})`;
-
-            // Update global variables
-            elemData[elemId].zoomLevel = scale;
-            elemData[elemId].panX = offsetX;
-            elemData[elemId].panY = offsetY;
-
-            fullScreenMode = false;
-            toggleOverlap("off");
-        }
-
-        // Reset the zoom level and pan position of the target element to their initial values
-        function resetZoom() {
-            elemData[elemId] = {
-                zoomLevel: 1,
-                panX: 0,
-                panY: 0,
-            };
-
-            // fixCanvas();
-            targetElement.style.transform = `scale(${elemData[elemId].zoomLevel}) translate(${elemData[elemId].panX}px, ${elemData[elemId].panY}px)`;
-
-            // const canvas = gradioApp().querySelector(`${elemId} canvas[key="interface"]`);
-
-            toggleOverlap("off");
-            fullScreenMode = false;
-
-            // if (
-            //     canvas &&
-            //     parseFloat(canvas.style.width) > 865 &&
-            //     parseFloat(targetElement.style.width) > 865
-            // ) {
-            //     fitToElement();
-            //     return;
-            // }
-
-            // targetElement.style.width = "";
-            // if (canvas) {
-            //     targetElement.style.height = canvas.style.height;
-            // }
-            targetElement.style.width = null;
-            targetElement.style.height = (CANVAS_H + 2*PAD) || (749 + 40) + "px"; // ⚠ Match height from Python code
-        }
-
-        /**
-         * This function fits the target element to the screen by calculating
-         * the required scale and offsets. It also updates the global variables
-         * zoomLevel, panX, and panY to reflect the new state.
-         */
-
-        // Fullscreen mode
         function fitToScreen() {
-            const canvas = gradioApp().querySelector(`${elemId} canvas[key="interface"]`);
-            const img = gradioApp().querySelector(`${elemId} img`);
-
-            if (!canvas && !img) return;
-
-            // if (canvas.offsetWidth > 862) {
-            //     targetElement.style.width = canvas.offsetWidth + "px";
-            // }
-
-            if (fullScreenMode) {
-                resetZoom();
-                fullScreenMode = false;
+            const inFs = document.fullscreenElement === targetElement
+                || document.webkitFullscreenElement === targetElement;
+            if (inFs) {
+                if (document.exitFullscreen) void document.exitFullscreen();
+                else if (document.webkitExitFullscreen) void document.webkitExitFullscreen();
                 return;
             }
-
-            //Reset Zoom
-            targetElement.style.transform = `translate(${0}px, ${0}px) scale(${1})`;
-
-            // Get scrollbar width to right-align the image
-            const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
-
-            // Get element and screen dimensions
-            const elementWidth = targetElement.offsetWidth;
-            const elementHeight = targetElement.offsetHeight;
-            const screenWidth = window.innerWidth - scrollbarWidth;
-            const screenHeight = window.innerHeight;
-
-            // Get element's coordinates relative to the page
-            const elementRect = targetElement.getBoundingClientRect();
-            const elementY = elementRect.y;
-            const elementX = elementRect.x;
-
-            // Calculate scale and offsets
-            const scaleX = screenWidth / elementWidth;
-            const scaleY = screenHeight / elementHeight;
-            const scale = Math.min(scaleX, scaleY);
-
-            // Get the current transformOrigin
-            const computedStyle = window.getComputedStyle(targetElement);
-            const transformOrigin = computedStyle.transformOrigin;
-            const [originX, originY] = transformOrigin.split(" ");
-            const originXValue = parseFloat(originX);
-            const originYValue = parseFloat(originY);
-
-            // Calculate offsets with respect to the transformOrigin
-            const offsetX = (screenWidth - elementWidth * scale) / 2 - elementX - originXValue * (1 - scale);
-            const offsetY = (screenHeight - elementHeight * scale) / 2 - elementY - originYValue * (1 - scale);
-
-            // Apply scale and offsets to the element
-            targetElement.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${scale})`;
-
-            // Update global variables
-            elemData[elemId].zoomLevel = scale;
-            elemData[elemId].panX = offsetX;
-            elemData[elemId].panY = offsetY;
-
-            fullScreenMode = true;
-            toggleOverlap("on");
+            if (document.fullscreenElement || document.webkitFullscreenElement) {
+                return;
+            }
+            if (targetElement.requestFullscreen) {
+                void targetElement.requestFullscreen({ navigationUI: "hide" });
+            } else if (targetElement.webkitRequestFullscreen) {
+                void targetElement.webkitRequestFullscreen();
+            }
         }
 
-        // Reset zoom when uploading a new image (updated for Gradio 4)
+        function resetZoom() {
+            const inFs = document.fullscreenElement === targetElement
+                || document.webkitFullscreenElement === targetElement;
+            if (inFs) {
+                if (document.exitFullscreen) void document.exitFullscreen();
+                else if (document.webkitExitFullscreen) void document.webkitExitFullscreen();
+            }
+            targetElement.style.transform = "";
+            targetElement.style.width = null;
+            targetElement.style.height = null;
+        }
+
+        // Reset layout when a new file is opened (file input is inside the block)
         const fileInput = gradioApp().querySelector(`${elemId} input[type="file"]`);
         if (fileInput) {
             fileInput.addEventListener("click", resetZoom);
         }
 
-        // Handle keydown events
         function handleKeyDown(event) {
-            // Disable key locks to make pasting from the buffer work correctly
             if (
                 (event.ctrlKey && event.code === "KeyV") ||
                 (event.ctrlKey && event.code === "KeyC") ||
@@ -495,51 +430,39 @@ onUiLoaded(async () => {
                 return;
             }
 
-            // before activating shortcut, ensure user is not actively typing in an input field
             if (event.target.nodeName === "TEXTAREA" || event.target.nodeName === "INPUT") {
                 return;
             }
 
-            //const hotkeyActions = {
-            //    [defaultHotkeysConfig.canvas_hotkey_reset]: resetZoom,
-            //    [defaultHotkeysConfig.canvas_hotkey_fullscreen]: fitToScreen,
-            //};
             const k = event.key.toLowerCase();
             let action = null;
-            if (k === HOTKEY_RESET)        action = resetZoom;
+            if (k === HOTKEY_RESET) action = resetZoom;
             else if (k === HOTKEY_FULLSCREEN) action = fitToScreen;
-            //const action = hotkeyActions[event.code];
-            
+
             if (action) {
                 event.preventDefault();
                 action(event);
             }
         }
 
-        // Handle events only inside the targetElement
         let isKeyDownHandlerAttached = false;
 
-        function handleMouseMove() {
+        function onPointerEnter() {
             if (!isKeyDownHandlerAttached) {
-                document.addEventListener("keydown", handleKeyDown);
+                document.addEventListener("keydown", handleKeyDown, false);
                 isKeyDownHandlerAttached = true;
-
-                activeElement = elemId;
             }
         }
 
-        function handleMouseLeave() {
+        function onPointerLeave() {
             if (isKeyDownHandlerAttached) {
-                document.removeEventListener("keydown", handleKeyDown);
+                document.removeEventListener("keydown", handleKeyDown, false);
                 isKeyDownHandlerAttached = false;
-
-                activeElement = null;
             }
         }
 
-        // Add mouse event handlers
-        targetElement.addEventListener("mousemove", handleMouseMove);
-        targetElement.addEventListener("mouseleave", handleMouseLeave);
+        targetElement.addEventListener("pointerenter", onPointerEnter, { passive: true });
+        targetElement.addEventListener("pointerleave", onPointerLeave, { passive: true });
     }
 
     applyZoomAndPan(elementIDs.ia_sam_image);
