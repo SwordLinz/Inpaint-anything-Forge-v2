@@ -35,6 +35,7 @@ from gradio import ImageEditor, Brush
 # ‑‑‑ Local helpers -----------------------------------------------------------
 import inpalib  # segmentation + mask utils
 from ia_check_versions import ia_check_versions
+from ia_checkpoint_utils import assert_readable_torch_checkpoint
 from ia_config import (
     IAConfig, setup_ia_config_ini, set_ia_config, get_ia_config_index,
     get_webui_setting,
@@ -58,8 +59,10 @@ from ia_webui_controlnet import (
 from lama_cleaner.model_manager import ModelManager
 from lama_cleaner.schema import Config, HDStrategy, LDMSampler, SDSampler
 
-CANVAS_W, CANVAS_H = int(768 * 1.30), int(576 * 1.30)   # ~= 998 × 749
-PAD = 20                                                # white border
+CANVAS_W, CANVAS_H = int(768 * 1.30), int(576 * 1.30)
+PAD = 20
+EDITOR_CANVAS_W = CANVAS_W + 2 * PAD
+EDITOR_CANVAS_H = CANVAS_H + 2 * PAD
 
 
 
@@ -85,16 +88,55 @@ def download_model(sam_model_id):
         url_sam = "https://dl.fbaipublicfiles.com/segment_anything/" + sam_model_id
 
     sam_checkpoint = os.path.join(ia_file_manager.models_dir, sam_model_id)
-    if not os.path.isfile(sam_checkpoint):
-        try:
-            download_url_to_file(url_sam, sam_checkpoint)
-        except Exception as e:
-            ia_logging.error(str(e))
-            return str(e)
 
-        return IAFileManager.DOWNLOAD_COMPLETE
-    else:
-        return "Model already exists"
+    def _validate_or_raise() -> None:
+        assert_readable_torch_checkpoint(sam_checkpoint)
+
+    if os.path.isfile(sam_checkpoint):
+        try:
+            _validate_or_raise()
+            return "Model already exists"
+        except (ValueError, OSError, FileNotFoundError) as e:
+            ia_logging.warning(
+                "Existing SAM checkpoint failed validation; removing for re-download: %s (%s)",
+                sam_checkpoint,
+                e,
+            )
+            try:
+                os.remove(sam_checkpoint)
+            except OSError as rm_err:
+                ia_logging.error(str(rm_err))
+                return (
+                    "Checkpoint file is corrupt or incomplete and could not be deleted.\n"
+                    f"Please delete manually:\n{sam_checkpoint}\nThen click Download again."
+                )
+
+    try:
+        download_url_to_file(url_sam, sam_checkpoint)
+    except Exception as e:
+        ia_logging.error(str(e))
+        try:
+            if os.path.isfile(sam_checkpoint):
+                os.remove(sam_checkpoint)
+        except OSError:
+            pass
+        return str(e)
+
+    try:
+        _validate_or_raise()
+    except (ValueError, OSError, FileNotFoundError) as e:
+        ia_logging.error(str(e))
+        try:
+            if os.path.isfile(sam_checkpoint):
+                os.remove(sam_checkpoint)
+        except OSError:
+            pass
+        return (
+            "Download finished but the file failed integrity check (incomplete transfer).\n"
+            f"{e}\nPlease click Download again."
+        )
+
+    return IAFileManager.DOWNLOAD_COMPLETE
 
 
 # -----------------------------------------------------------------------------
@@ -153,7 +195,7 @@ def extract_mask_from_image_editor(val: Any) -> Optional[np.ndarray]:
 
     return None
 
-sam_dict = dict(sam_masks=None, mask_image=None, cnet=None, orig_image=None, pad_mask=None)
+sam_dict = dict(sam_masks=None, mask_image=None, cnet=None, orig_image=None, pad_mask=None, editor_box=None)
 
 
 def save_mask_image(mask_image, save_mask_chk=False):
@@ -227,25 +269,130 @@ def input_image_upload(input_image, sam_image, sel_mask):
     return ret_sam_image, ret_sel_mask, gr.update(interactive=True)
 
 # Function to resize an image to fit within a specified dimension while maintaining aspect ratio
-def resize_image_to_fit(image, 
-                        max_width=CANVAS_W + 2*PAD,
-                        max_height=CANVAS_H + 2*PAD):
-                        
+def resize_image_to_fit(image,
+                        max_width=CANVAS_W,
+                        max_height=CANVAS_H):
+
     if image is None:
         return None
-        
+
     height, width = image.shape[:2]
-    
-    # Calculate the scaling factor - always scale to fit exactly within the canvas
-    # This ensures consistent behavior regardless of window size
+
     scale_width = max_width / width
     scale_height = max_height / height
     scale = min(scale_width, scale_height)
-    
-    # Always resize to ensure consistent size across all editors
+
     new_width = int(width * scale)
     new_height = int(height * scale)
     return cv2.resize(image, (new_width, new_height), interpolation=cv2.INTER_AREA)
+
+
+def get_editor_box(image_shape=None):
+    if image_shape is None:
+        box = sam_dict.get("editor_box")
+        if box is not None:
+            return box
+        image = sam_dict.get("orig_image")
+        if image is None:
+            return None
+    else:
+        image = np.zeros(image_shape, dtype=np.uint8)
+
+    resized = resize_image_to_fit(image)
+    height, width = resized.shape[:2]
+    offset_x = max((EDITOR_CANVAS_W - width) // 2, 0)
+    offset_y = max((EDITOR_CANVAS_H - height) // 2, 0)
+    box = (offset_x, offset_y, width, height)
+    sam_dict["editor_box"] = box
+    return box
+
+
+def render_image_in_editor(image, box=None, fill_value=0):
+    if image is None:
+        return None
+
+    if box is None:
+        box = get_editor_box(image.shape)
+
+    offset_x, offset_y, width, height = box
+    resized = cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA)
+
+    if resized.ndim == 2:
+        canvas = np.full((EDITOR_CANVAS_H, EDITOR_CANVAS_W), fill_value, dtype=resized.dtype)
+    else:
+        channels = resized.shape[2]
+        canvas = np.full((EDITOR_CANVAS_H, EDITOR_CANVAS_W, channels), fill_value, dtype=resized.dtype)
+
+    canvas[offset_y:offset_y + height, offset_x:offset_x + width] = resized
+    return canvas
+
+
+def mask_from_editor_to_original(mask, orig_shape=None):
+    if mask is None:
+        return None
+
+    if orig_shape is None:
+        orig_image = sam_dict.get("orig_image")
+        if orig_image is None:
+            return None
+        orig_height, orig_width = orig_image.shape[:2]
+    else:
+        orig_height, orig_width = orig_shape[:2]
+
+    if mask.ndim == 2:
+        mask = mask[:, :, None]
+
+    box = get_editor_box()
+    if box is None:
+        working_mask = mask
+    else:
+        offset_x, offset_y, width, height = box
+        mask_height, mask_width = mask.shape[:2]
+
+        if mask_height == height and mask_width == width:
+            working_mask = mask
+        elif mask_height >= offset_y + height and mask_width >= offset_x + width:
+            working_mask = mask[offset_y:offset_y + height, offset_x:offset_x + width]
+        else:
+            working_mask = cv2.resize(mask, (width, height), interpolation=cv2.INTER_NEAREST)
+            if working_mask.ndim == 2:
+                working_mask = working_mask[:, :, None]
+
+    if working_mask.shape[:2] != (orig_height, orig_width):
+        working_mask = cv2.resize(working_mask, (orig_width, orig_height), interpolation=cv2.INTER_NEAREST)
+        if working_mask.ndim == 2:
+            working_mask = working_mask[:, :, None]
+
+    return working_mask
+
+
+def build_editor_overlay(base_image, mask_image):
+    if base_image is None:
+        return None
+
+    box = get_editor_box(base_image.shape)
+    offset_x, offset_y, width, height = box
+
+    base_resized = cv2.resize(base_image, (width, height), interpolation=cv2.INTER_AREA)
+    overlay = base_resized.copy()
+
+    if mask_image is not None:
+        if mask_image.ndim == 3:
+            mask_plane = mask_image[:, :, 0]
+        else:
+            mask_plane = mask_image
+
+        mask_resized = cv2.resize(mask_plane, (width, height), interpolation=cv2.INTER_NEAREST) > 0
+
+        white = np.full_like(overlay, 255)
+        alpha = 0.45
+        overlay[mask_resized] = (
+            alpha * white[mask_resized] + (1 - alpha) * overlay[mask_resized]
+        ).astype(np.uint8)
+
+    canvas = np.zeros((EDITOR_CANVAS_H, EDITOR_CANVAS_W, overlay.shape[2]), dtype=overlay.dtype)
+    canvas[offset_y:offset_y + height, offset_x:offset_x + width] = overlay
+    return canvas
 
 
 @clear_cache_decorator
@@ -316,162 +463,90 @@ def run_sam(input_image, sam_model_id, sam_image, anime_style_chk=False):
         print(traceback.format_exc())
         ia_logging.error(str(e))
         ret_sam_image = None if sam_image is None else gr.update()
+        err = str(e).strip()
+        if isinstance(e, ValueError) and any(
+            k in err.lower()
+            for k in ("checkpoint", "incomplete", "corrupt", "zip", "download", "delete")
+        ):
+            return ret_sam_image, err
         return ret_sam_image, "Segment Anything failed"
 
     # Resize the segmentation image to fit in the window
-    resized_seg_image = resize_image_to_fit(seg_image)
-    
+    editor_seg_image = render_image_in_editor(seg_image)
+
     # Handle different Gradio output formats
     if sam_image is None:
-        return resized_seg_image, "Segment Anything complete"
+        return editor_seg_image, "Segment Anything complete"
     elif isinstance(sam_image, dict) and "background" in sam_image:
         # Gradio 4+ format
-        return gr.update(value=resized_seg_image), "Segment Anything complete"
+        return gr.update(value=editor_seg_image), "Segment Anything complete"
     elif isinstance(sam_image, dict) and "image" in sam_image:
         # Old Gradio format
-        return gr.update(value=resized_seg_image), "Segment Anything complete"
+        return gr.update(value=editor_seg_image), "Segment Anything complete"
     else:
         # Fallback
-        return gr.update(value=resized_seg_image), "Segment Anything complete"
+        return gr.update(value=editor_seg_image), "Segment Anything complete"
 
 
 @clear_cache_decorator
-
 def select_mask(input_image, sam_image, invert_chk, ignore_black_chk, sel_mask):
     global sam_dict
-    # If nothing segmented yet, clear the preview
     if sam_dict["sam_masks"] is None or sam_image is None:
         ia_logging.info("No segmentation masks available or sam_image is None")
         return None if sel_mask is None else gr.update()
-    
+
     sam_masks = sam_dict["sam_masks"]
-    
-    # Extract mask using the helper function
     mask = extract_mask_from_image_editor(sam_image)
-    
-    # Add diagnostic logging to help debug mask issues
+
     if mask is None or not mask.any():
-        ia_logging.warning("Empty mask extracted – check editor output!")
-        # Create an empty mask based on background if possible
+        ia_logging.warning("Empty mask extracted - check editor output!")
         if isinstance(sam_image, dict) and "background" in sam_image:
             background = _to_ndarray(sam_image["background"])
             mask = np.zeros((background.shape[0], background.shape[1], 1), dtype=np.uint8)
             ia_logging.info(f"Created empty mask with shape {mask.shape}")
     else:
         ia_logging.info(f"Extracted mask with shape {mask.shape}, non-zero pixels: {np.count_nonzero(mask)}")
-    
-    # Get the original image - this is the full resolution image we need to match
+
     orig_image = sam_dict["orig_image"]
     if orig_image is None:
         ia_logging.error("Original image not found")
         return None if sel_mask is None else gr.update()
-    
-    # If we couldn't extract a mask, create an empty one based on display dimensions
+
     if mask is None:
         if isinstance(sam_image, dict) and "background" in sam_image:
             background = _to_ndarray(sam_image["background"])
-            height, width = background.shape[:2]
+            mask = np.zeros((background.shape[0], background.shape[1], 1), dtype=np.uint8)
         elif isinstance(sam_image, np.ndarray):
-            height, width = sam_image.shape[:2]
+            mask = np.zeros((sam_image.shape[0], sam_image.shape[1], 1), dtype=np.uint8)
         else:
-            # If we can't determine dimensions, return without updating
             ia_logging.error("Could not determine mask dimensions")
             return None if sel_mask is None else gr.update()
-            
-        mask = np.zeros((height, width, 1), dtype=np.uint8)
-    
-    # Get dimensions of mask and original image
+
     orig_height, orig_width = orig_image.shape[:2]
     mask_height, mask_width = mask.shape[:2]
-    
     ia_logging.info(f"Original image: {orig_width}x{orig_height}, Mask: {mask_width}x{mask_height}")
-    
+
     try:
-        # If dimensions don't match, resize mask to match the original image
-        if mask_height != orig_height or mask_width != orig_width:
-            ia_logging.info(f"Resizing mask from {mask_width}x{mask_height} to {orig_width}x{orig_height}")
-            mask_resized = cv2.resize(mask, (orig_width, orig_height), interpolation=cv2.INTER_NEAREST)
-            if len(mask_resized.shape) == 2:
-                mask_resized = mask_resized[:, :, np.newaxis]
-        else:
-            mask_resized = mask
-        
-        # Create mask with properly sized inputs
+        mask_resized = mask_from_editor_to_original(mask, orig_image.shape)
+        if mask_resized is None:
+            ia_logging.error("Could not map editor mask back to original image space")
+            return None if sel_mask is None else gr.update()
+
         seg_image = inpalib.create_mask_image(mask_resized, sam_masks, ignore_black_chk)
         if invert_chk:
             seg_image = inpalib.invert_mask(seg_image)
         sam_dict["mask_image"] = seg_image
-        
-        # Resize the result back for display
-        if mask_height != orig_height or mask_width != orig_width:
-            display_seg_image = cv2.resize(seg_image, (mask_width, mask_height), interpolation=cv2.INTER_AREA)
-        else:
-            display_seg_image = seg_image
     except Exception as e:
         ia_logging.error(f"Error creating mask: {str(e)}")
         ia_logging.error(traceback.format_exc())
         return None if sel_mask is None else gr.update()
-    
-    # Initialize ret to default value in case of any errors
-    ret = display_seg_image
-    
-    try:
-        disp_h, disp_w = display_seg_image.shape[:2]
 
-        if input_image is None:
-            ia_logging.info("Preview-overlay: input_image is None → show mask only")
-            ret = display_seg_image
-        else:
-            # ----- make sure base image matches preview size ----------------------
-            if input_image.shape[:2] != (disp_h, disp_w):
-                ia_logging.info(
-                    f"Preview-overlay: resizing base from "
-                    f"{input_image.shape[:2]} → {(disp_h, disp_w)}"
-                )
-                base = cv2.resize(
-                    input_image, (disp_w, disp_h), interpolation=cv2.INTER_AREA
-                )
-            else:
-                base = input_image
+    ret = build_editor_overlay(orig_image if input_image is None else input_image, sam_dict["mask_image"])
+    if ret is None:
+        ret = render_image_in_editor(seg_image)
 
-            # ----- build boolean mask for overlay  ---------------------------
-            # Always take the *final* stored mask (sam_dict["mask_image"]):
-            try:
-                full_mask = sam_dict["mask_image"]               # H×W×3   255 = selected
-                if full_mask.ndim == 3:
-                    full_mask = full_mask[:, :, 0]               # any channel is fine
-
-                # resize it to the preview size so shapes match
-                mask_disp = cv2.resize(
-                    full_mask,
-                    (disp_w, disp_h),
-                    interpolation=cv2.INTER_NEAREST
-                ) > 0                                            # boolean
-
-            except Exception as e:
-                ia_logging.error(f"Could not build preview mask: {e}")
-                mask_disp = np.zeros((disp_h, disp_w), bool)
-
-            # ----- compose --------------------------------------------------------
-            overlay = base.copy()
-            red     = np.zeros_like(overlay)
-            red[:, :, 0] = 255                    # pure red
-            alpha = 0.45
-
-            overlay[mask_disp] = (
-                alpha * red[mask_disp] + (1 - alpha) * overlay[mask_disp]
-            ).astype(np.uint8)
-
-            ret = overlay
-
-    except Exception as e:
-        # Any unexpected shape issue ⇒ fall back to the plain mask & log the error
-        ia_logging.error(f"Preview-overlay failure: {e}")
-        ia_logging.error(traceback.format_exc())
-        # ret is already set to display_seg_image as default
-
-    # Update the Gradio preview
     return ret if not (isinstance(sel_mask, dict) and sel_mask.get("image") is ret) else gr.update()
+
 
 @clear_cache_decorator
 def expand_mask(input_image, sel_mask, expand_iteration=1):
@@ -480,26 +555,22 @@ def expand_mask(input_image, sel_mask, expand_iteration=1):
         return None
 
     new_sel_mask = sam_dict["mask_image"]
-
     expand_iteration = int(np.clip(expand_iteration, 1, 100))
-
     new_sel_mask = cv2.dilate(new_sel_mask, np.ones((3, 3), dtype=np.uint8), iterations=expand_iteration)
 
     sam_dict["mask_image"] = new_sel_mask
 
-    if input_image is not None and input_image.shape == new_sel_mask.shape:
-        ret_image = cv2.addWeighted(input_image, 0.5, new_sel_mask, 0.5, 0)
-    else:
-        ret_image = new_sel_mask
+    ret_image = build_editor_overlay(
+        sam_dict["orig_image"] if input_image is None else input_image,
+        new_sel_mask,
+    )
+    if ret_image is None:
+        ret_image = render_image_in_editor(new_sel_mask)
 
-    # Check if we need to update based on the format
     if isinstance(sel_mask, dict) and "image" in sel_mask:
         if sel_mask["image"].shape == ret_image.shape and np.all(sel_mask["image"] == ret_image):
             return gr.update()
-    elif isinstance(sel_mask, dict) and "background" in sel_mask:
-        # For Gradio 4+ format, we just return an update with the new value
-        pass
-        
+
     return gr.update(value=ret_image)
 
 
@@ -510,30 +581,33 @@ def apply_mask(input_image, sel_mask):
         return None
 
     sel_mask_image = sam_dict["mask_image"]
-    
-    # Extract mask using the helper function
     user_mask = extract_mask_from_image_editor(sel_mask)
-    
+
     if user_mask is None:
         ia_logging.error("Could not extract mask from image editor output")
         return gr.update()
-    
-    # Invert the mask for trim operation
+
+    user_mask = mask_from_editor_to_original(user_mask, sel_mask_image.shape)
+    if user_mask is None:
+        ia_logging.error("Could not map trim mask into original image space")
+        return gr.update()
+
     sel_mask_mask = np.logical_not(user_mask[:, :, 0:3].astype(bool)).astype(np.uint8)
     new_sel_mask = sel_mask_image * sel_mask_mask
 
     sam_dict["mask_image"] = new_sel_mask
 
-    if input_image is not None and input_image.shape == new_sel_mask.shape:
-        ret_image = cv2.addWeighted(input_image, 0.5, new_sel_mask, 0.5, 0)
-    else:
-        ret_image = new_sel_mask
+    ret_image = build_editor_overlay(
+        sam_dict["orig_image"] if input_image is None else input_image,
+        new_sel_mask,
+    )
+    if ret_image is None:
+        ret_image = render_image_in_editor(new_sel_mask)
 
-    # Check if we need to update
     if isinstance(sel_mask, dict) and "image" in sel_mask:
         if sel_mask["image"].shape == ret_image.shape and np.all(sel_mask["image"] == ret_image):
             return gr.update()
-    
+
     return gr.update(value=ret_image)
 
 
@@ -544,30 +618,33 @@ def add_mask(input_image, sel_mask):
         return None
 
     sel_mask_image = sam_dict["mask_image"]
-    
-    # Extract mask using the helper function
     user_mask = extract_mask_from_image_editor(sel_mask)
-    
+
     if user_mask is None:
         ia_logging.error("Could not extract mask from image editor output")
         return gr.update()
-        
-    # Use the mask for addition operation
+
+    user_mask = mask_from_editor_to_original(user_mask, sel_mask_image.shape)
+    if user_mask is None:
+        ia_logging.error("Could not map add-mask sketch into original image space")
+        return gr.update()
+
     sel_mask_mask = user_mask[:, :, 0:3].astype(bool).astype(np.uint8)
     new_sel_mask = sel_mask_image + (sel_mask_mask * np.invert(sel_mask_image, dtype=np.uint8))
 
     sam_dict["mask_image"] = new_sel_mask
 
-    if input_image is not None and input_image.shape == new_sel_mask.shape:
-        ret_image = cv2.addWeighted(input_image, 0.5, new_sel_mask, 0.5, 0)
-    else:
-        ret_image = new_sel_mask
+    ret_image = build_editor_overlay(
+        sam_dict["orig_image"] if input_image is None else input_image,
+        new_sel_mask,
+    )
+    if ret_image is None:
+        ret_image = render_image_in_editor(new_sel_mask)
 
-    # Check if we need to update
     if isinstance(sel_mask, dict) and "image" in sel_mask:
         if sel_mask["image"].shape == ret_image.shape and np.all(sel_mask["image"] == ret_image):
             return gr.update()
-    
+
     return gr.update(value=ret_image)
 
 
@@ -1432,16 +1509,12 @@ def on_ui_tabs():
 
                 # ─── SAM segmentation canvas ─────────────────────────
                 with gr.Row():
-                    brush_sam = Brush(default_size=8, default_color="black", colors=["black","white"])
+                    brush_sam = Brush(default_size=8, default_color="#00000026", colors=["#00000026", "#FFFFFF26", "#FF000026", "#00FF0026", "#0000FF26"])
                     sam_image = ImageEditor(
                         label="Segment Anything image",
                         elem_id="ia_sam_image",
                         type="numpy",
-                        brush=Brush(               # ← give it any Brush() to expose the tool
-                            default_size=8,
-                            default_color="white",
-                            colors=["white", "black", "red", "green", "blue"]
-                            ),
+                        brush=brush_sam,
                         show_label=False,
                         interactive=True,
                         height=CANVAS_H + 2*PAD,  # 30px padding on each side
@@ -1460,7 +1533,7 @@ def on_ui_tabs():
 
                 # ─── Mask preview canvas ─────────────────────────────
                 with gr.Row():
-                    brush_sel = Brush(default_size=12, default_color="black", colors=["black","white"])
+                    brush_sel = Brush(default_size=12, default_color="#FFFFFF10", colors=["#FFFFFF10", "#FFFFFF20"])
                     sel_mask = ImageEditor(
                         label="Selected mask image",
                         elem_id="ia_sel_mask",
@@ -1488,26 +1561,20 @@ def on_ui_tabs():
             def prepare_images_for_editors(img):
                 if img is None:
                     return None, None, gr.update(interactive=False)
-                
-                # Store original image for processing
+
                 sam_dict["orig_image"] = img
-                
-                # Create empty mask of the same size
+                sam_dict["pad_mask"] = None
+
                 if sam_dict["mask_image"] is None or sam_dict["mask_image"].shape != img.shape:
                     sam_dict["mask_image"] = np.zeros_like(img, dtype=np.uint8)
-                
-                # Resize the image to fit the editor while maintaining aspect ratio
-                # Always resize to ensure consistent behavior across all editors
-                resized_img = resize_image_to_fit(img)
-                
-                # Create a resized mask for overlay
-                resized_mask = np.zeros_like(resized_img, dtype=np.uint8)
-                
-                # Overlay for sel_mask - use resized versions for display
-                overlay = cv2.addWeighted(resized_img, 0.5, resized_mask, 0.5, 0)
-                
-                # We return the same sized images for both editors to ensure consistency
-                return resized_img, resized_img, gr.update(interactive=True)
+
+                box = get_editor_box(img.shape)
+                sam_dict["editor_box"] = box
+
+                editor_image = render_image_in_editor(img, box=box)
+                overlay = build_editor_overlay(img, sam_dict["mask_image"])
+
+                return editor_image, overlay, gr.update(interactive=True)
             
             # Debounced resize: one rAF after editor mount (avoids repeated layout / jank while drawing)
             resize_js = """

@@ -315,8 +315,10 @@ onUiLoaded(async () => {
   box-sizing: border-box;
 }
 /* Hide Gradio brush preview circle (<span>) that drifts on Forge/Gradio 4 */
-#ia_sam_image .tools-wrap > span,
-#ia_sel_mask .tools-wrap > span {
+#ia_sam_image .tools-wrap span,
+#ia_sam_image .image-container > span,
+#ia_sel_mask .tools-wrap span,
+#ia_sel_mask .image-container > span {
   display: none !important;
 }
 /* Keep a stable system cursor instead of body cursor none */
