@@ -304,47 +304,215 @@ onUiLoaded(async () => {
         const css = `
 #ia_sam_image .image-container,
 #ia_sel_mask .image-container {
-  align-items: flex-start !important;
+  align-items: stretch !important;
+  display: flex !important;
+  flex-direction: column !important;
   justify-content: flex-start !important;
+  max-height: 100%;
   position: relative;
-}
-#ia_sam_image .wrap,
-#ia_sel_mask .wrap {
+  overflow: hidden !important;
   width: 100%;
   max-width: 100%;
+}
+#ia_sam_image .image-container > .wrap,
+#ia_sel_mask .image-container > .wrap {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
   box-sizing: border-box;
+  flex: 1 1 auto !important;
+  overflow: auto !important;
+  transform-origin: 0 0;
 }
-/* Hide Gradio brush preview circle (<span>) that drifts on Forge/Gradio 4 */
-#ia_sam_image .tools-wrap > span,
-#ia_sel_mask .tools-wrap > span {
-  display: none !important;
+#ia_sam_image .stage-wrap,
+#ia_sel_mask .stage-wrap {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  margin: 0 !important;
+  max-height: none !important;
+  max-width: none !important;
+  transform-origin: 0 0;
 }
-/* Keep a stable system cursor instead of body cursor none */
-#ia_sam_image .tools-wrap,
-#ia_sam_image .wrap,
 #ia_sam_image canvas,
-#ia_sel_mask .tools-wrap,
-#ia_sel_mask .wrap,
+#ia_sel_mask canvas {
+  max-height: none !important;
+  max-width: none !important;
+}
+/* Let Gradio's brush-size preview cursor render above the canvas. */
+#ia_sam_image .image-container > span,
+#ia_sam_image .tools-wrap > span,
+#ia_sel_mask .image-container > span,
+#ia_sel_mask .tools-wrap > span {
+  border-radius: 50% !important;
+  box-shadow: none !important;
+  display: block !important;
+  filter: none !important;
+  outline: 1px solid rgba(15, 23, 42, 0.45);
+  pointer-events: none;
+  z-index: 45;
+}
+#ia_sam_image,
+#ia_sel_mask {
+  position: relative;
+}
+#ia_sam_image .image-container,
+#ia_sel_mask .image-container {
+  overflow: hidden !important;
+}
+#ia_sam_image .tools-wrap,
+#ia_sel_mask .tools-wrap {
+  align-self: center;
+  flex: 0 0 auto;
+  margin: 0 !important;
+  max-width: calc(100% - 24px);
+  position: static;
+  transform: none;
+}
+#ia_sam_image .image-container > .wrap,
+#ia_sam_image canvas,
+#ia_sel_mask .image-container > .wrap,
 #ia_sel_mask canvas {
   cursor: crosshair !important;
+}
+#ia_sam_image .tools-wrap,
+#ia_sel_mask .tools-wrap {
+  align-items: center !important;
+  box-sizing: border-box;
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 6px 8px !important;
+  justify-content: center !important;
+  line-height: 1 !important;
+  max-height: 96px;
+  max-width: min(720px, calc(100% - 24px));
+  min-height: 0 !important;
+  overflow-x: auto;
+  overflow-y: auto;
+  padding: 8px 10px !important;
+}
+#ia_sam_image .tools-wrap > *,
+#ia_sel_mask .tools-wrap > * {
+  flex: 0 0 auto;
+  margin: 0 !important;
+}
+#ia_sam_image .tools-wrap button,
+#ia_sam_image .tools-wrap [role="button"],
+#ia_sel_mask .tools-wrap button,
+#ia_sel_mask .tools-wrap [role="button"] {
+  align-items: center !important;
+  border-radius: 999px !important;
+  box-sizing: border-box;
+  display: inline-flex !important;
+  font-size: 13px !important;
+  height: 30px !important;
+  justify-content: center !important;
+  min-height: 30px !important;
+  min-width: 30px !important;
+  padding: 0 !important;
+  width: 30px !important;
+}
+#ia_sam_image .tools-wrap input[type="color"],
+#ia_sel_mask .tools-wrap input[type="color"] {
+  border-radius: 999px !important;
+  height: 30px !important;
+  min-height: 30px !important;
+  min-width: 30px !important;
+  overflow: hidden;
+  padding: 0 !important;
+  width: 30px !important;
+}
+#ia_sam_image .tools-wrap input[type="range"],
+#ia_sel_mask .tools-wrap input[type="range"] {
+  flex: 1 1 220px;
+  height: 18px !important;
+  margin: 0 !important;
+  max-width: 360px;
+  min-width: 160px;
+}
+#ia_sam_image .tools-wrap svg,
+#ia_sel_mask .tools-wrap svg {
+  height: 18px !important;
+  width: 18px !important;
+}
+#ia_sam_image .tools-wrap .wrap,
+#ia_sel_mask .tools-wrap .wrap {
+  gap: 4px !important;
+  max-width: 260px !important;
+  min-height: 0 !important;
+  padding-bottom: 6px !important;
+  width: min(260px, calc(100vw - 48px)) !important;
+}
+#ia_sam_image .tools-wrap .swatch,
+#ia_sel_mask .tools-wrap .swatch {
+  gap: 6px !important;
+  margin: 0 !important;
+  padding-left: 0 !important;
+}
+#ia_sam_image .tools-wrap .color,
+#ia_sam_image .tools-wrap .empty,
+#ia_sam_image .tools-wrap .colorpicker,
+#ia_sel_mask .tools-wrap .color,
+#ia_sel_mask .tools-wrap .empty,
+#ia_sel_mask .tools-wrap .colorpicker {
+  height: 26px !important;
+  width: 26px !important;
+}
+#ia_sam_image .tools-wrap .sep,
+#ia_sel_mask .tools-wrap .sep {
+  margin: 0 6px !important;
+}
+.ia-canvas-zoom-toolbar {
+  align-items: center;
+  background: rgba(10, 15, 25, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.42);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+  color: #f8fafc;
+  display: flex;
+  gap: 4px;
+  left: 12px;
+  padding: 5px;
+  position: absolute;
+  top: 12px;
+  z-index: 40;
+}
+.ia-canvas-zoom-toolbar button {
+  align-items: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  font: 600 12px/1.1 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  height: 26px;
+  justify-content: center;
+  min-width: 30px;
+  padding: 0 8px;
+}
+.ia-canvas-zoom-toolbar button:hover {
+  background: rgba(148, 163, 184, 0.18);
+  border-color: rgba(148, 163, 184, 0.45);
+}
+.ia-canvas-zoom-value {
+  color: #cbd5e1;
+  font: 600 12px/1 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  min-width: 42px;
+  text-align: center;
 }
 `;
         const tryInject = () => {
             const host = document.querySelector("gradio-app");
-            if (host && !host.shadowRoot) return false;
-            if (host?.shadowRoot) {
-                if (host.shadowRoot.getElementById(id)) return true;
-                const s = document.createElement("style");
-                s.id = id;
-                s.textContent = css;
-                host.shadowRoot.appendChild(s);
-                return true;
-            }
-            if (document.getElementById(id)) return true;
+            const styleRoot = host?.shadowRoot || document.head || document.body;
+            if (!styleRoot) return false;
+
+            if (styleRoot.querySelector(`#${id}`)) return true;
             const s = document.createElement("style");
             s.id = id;
             s.textContent = css;
-            (document.head || document.body).appendChild(s);
+            styleRoot.appendChild(s);
             return true;
         };
         if (tryInject()) return;
@@ -383,7 +551,253 @@ onUiLoaded(async () => {
             return;
         }
 
+        const MIN_ZOOM = 0.25;
+        const MAX_ZOOM = 6;
+        const ZOOM_STEP = 1.2;
+        const state = {
+            zoom: 1,
+            baseWidth: 0,
+            baseHeight: 0,
+            userZoomed: false,
+            fitTimer: null,
+        };
+
         targetElement.style.transformOrigin = "0 0";
+
+        function clampZoom(value) {
+            if (!Number.isFinite(value) || value <= 0) return 1;
+            return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+        }
+
+        function getParts() {
+            return {
+                wrap: targetElement.querySelector(".image-container > .wrap"),
+                stageWrap: targetElement.querySelector(".stage-wrap"),
+            };
+        }
+
+        function getCanvases(wrap) {
+            return wrap ? [...wrap.querySelectorAll("canvas")] : [];
+        }
+
+        function refreshBaseSize() {
+            const {wrap, stageWrap} = getParts();
+            const canvases = getCanvases(stageWrap || wrap);
+            const canvas = canvases.find(c => c.width && c.height);
+
+            if (canvas) {
+                state.baseWidth = canvas.width;
+                state.baseHeight = canvas.height;
+            } else if (wrap) {
+                const rect = wrap.getBoundingClientRect();
+                state.baseWidth = state.baseWidth || Math.max(1, Math.round(rect.width / state.zoom));
+                state.baseHeight = state.baseHeight || Math.max(1, Math.round(rect.height / state.zoom));
+            }
+
+            return state.baseWidth > 0 && state.baseHeight > 0;
+        }
+
+        function getInputImageBounds() {
+            const inputImg = gradioApp().querySelector("#ia_input_image img");
+            if (!inputImg || !inputImg.naturalWidth || !inputImg.naturalHeight) return null;
+
+            const pad = 20;
+            const maxWidth = Math.max(1, state.baseWidth - pad * 2);
+            const maxHeight = Math.max(1, state.baseHeight - pad * 2);
+            const scale = Math.min(maxWidth / inputImg.naturalWidth, maxHeight / inputImg.naturalHeight);
+            const width = Math.max(1, Math.round(inputImg.naturalWidth * scale));
+            const height = Math.max(1, Math.round(inputImg.naturalHeight * scale));
+
+            return {
+                x: Math.max(0, Math.round((state.baseWidth - width) / 2)),
+                y: Math.max(0, Math.round((state.baseHeight - height) / 2)),
+                width,
+                height,
+            };
+        }
+
+        function getContentBounds() {
+            const {wrap} = getParts();
+            const canvases = getCanvases(wrap);
+            const fallback = {x: 0, y: 0, width: state.baseWidth, height: state.baseHeight};
+            const inputBounds = getInputImageBounds();
+            if (inputBounds) return inputBounds;
+
+            let bounds = null;
+
+            for (const canvas of canvases) {
+                if (!canvas.width || !canvas.height) continue;
+
+                try {
+                    const ctx = canvas.getContext("2d", {willReadFrequently: true});
+                    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+                    let minX = canvas.width;
+                    let minY = canvas.height;
+                    let maxX = -1;
+                    let maxY = -1;
+
+                    for (let y = 0; y < canvas.height; y++) {
+                        for (let x = 0; x < canvas.width; x++) {
+                            const i = (y * canvas.width + x) * 4;
+                            const alpha = data[i + 3];
+                            const lum = data[i] + data[i + 1] + data[i + 2];
+                            if (alpha > 8 && lum > 12) {
+                                minX = Math.min(minX, x);
+                                minY = Math.min(minY, y);
+                                maxX = Math.max(maxX, x);
+                                maxY = Math.max(maxY, y);
+                            }
+                        }
+                    }
+
+                    if (maxX >= minX && maxY >= minY) {
+                        const nextBounds = {
+                            x: minX,
+                            y: minY,
+                            width: maxX - minX + 1,
+                            height: maxY - minY + 1,
+                        };
+                        if (!bounds || nextBounds.width * nextBounds.height > bounds.width * bounds.height) {
+                            bounds = nextBounds;
+                        }
+                    }
+                } catch (_err) {
+                    return fallback;
+                }
+            }
+
+            return bounds || fallback;
+        }
+
+        function setZoom(nextZoom, options = {}) {
+            const {wrap, stageWrap} = getParts();
+            if (!wrap || !refreshBaseSize()) return;
+
+            const oldZoom = state.zoom || 1;
+            const keepPoint = options.keepPoint;
+            const viewport = wrap;
+            const viewportRect = viewport.getBoundingClientRect();
+            let pointX = null;
+            let pointY = null;
+
+            if (
+                keepPoint &&
+                Number.isFinite(keepPoint.x) &&
+                Number.isFinite(keepPoint.y)
+            ) {
+                pointX = (viewport.scrollLeft + keepPoint.x - viewportRect.left) / oldZoom;
+                pointY = (viewport.scrollTop + keepPoint.y - viewportRect.top) / oldZoom;
+            }
+
+            const keepCenter = options.keepCenter !== false && pointX === null;
+            const centerX = (viewport.scrollLeft + viewport.clientWidth / 2) / oldZoom;
+            const centerY = (viewport.scrollTop + viewport.clientHeight / 2) / oldZoom;
+
+            state.zoom = clampZoom(nextZoom);
+            const width = Math.max(1, Math.round(state.baseWidth * state.zoom));
+            const height = Math.max(1, Math.round(state.baseHeight * state.zoom));
+
+            wrap.style.width = "100%";
+            wrap.style.height = "auto";
+            wrap.style.minHeight = "0";
+            wrap.style.maxWidth = "none";
+            wrap.style.maxHeight = "none";
+            wrap.style.flex = "1 1 auto";
+
+            if (stageWrap) {
+                stageWrap.style.width = `${width}px`;
+                stageWrap.style.height = `${height}px`;
+                stageWrap.style.maxWidth = "none";
+                stageWrap.style.maxHeight = "none";
+                stageWrap.style.flex = "0 0 auto";
+            }
+
+            for (const canvas of getCanvases(stageWrap || wrap)) {
+                canvas.style.width = `${width}px`;
+                canvas.style.height = `${height}px`;
+                canvas.style.maxWidth = "none";
+                canvas.style.maxHeight = "none";
+            }
+
+            if (pointX !== null) {
+                viewport.scrollLeft = Math.max(0, pointX * state.zoom - (keepPoint.x - viewportRect.left));
+                viewport.scrollTop = Math.max(0, pointY * state.zoom - (keepPoint.y - viewportRect.top));
+            } else if (keepCenter) {
+                viewport.scrollLeft = Math.max(0, centerX * state.zoom - viewport.clientWidth / 2);
+                viewport.scrollTop = Math.max(0, centerY * state.zoom - viewport.clientHeight / 2);
+            }
+
+            const value = targetElement.querySelector(".ia-canvas-zoom-value");
+            if (value) value.textContent = `${Math.round(state.zoom * 100)}%`;
+        }
+
+        function fitLongestSide() {
+            const {wrap} = getParts();
+            if (!wrap || !refreshBaseSize()) return;
+
+            const bounds = getContentBounds();
+            const availableWidth = Math.max(1, wrap.clientWidth - 16);
+            const availableHeight = Math.max(1, wrap.clientHeight - 16);
+            const zoom = clampZoom(Math.min(
+                availableWidth / Math.max(1, bounds.width),
+                availableHeight / Math.max(1, bounds.height),
+            ));
+
+            setZoom(zoom, {keepCenter: false});
+            wrap.scrollLeft = Math.max(0, (bounds.x + bounds.width / 2) * state.zoom - wrap.clientWidth / 2);
+            wrap.scrollTop = Math.max(0, (bounds.y + bounds.height / 2) * state.zoom - wrap.clientHeight / 2);
+        }
+
+        function scheduleFit(force = false) {
+            if (!force && state.userZoomed) return;
+            if (state.fitTimer) clearTimeout(state.fitTimer);
+            state.fitTimer = setTimeout(() => {
+                state.fitTimer = null;
+                requestAnimationFrame(fitLongestSide);
+            }, 80);
+        }
+
+        function zoomBy(multiplier, options = {}) {
+            state.userZoomed = true;
+            setZoom(state.zoom * multiplier, options);
+        }
+
+        function resetZoom() {
+            state.userZoomed = false;
+            scheduleFit(true);
+        }
+
+        function ensureToolbar() {
+            if (targetElement.querySelector(".ia-canvas-zoom-toolbar")) return;
+
+            const toolbar = document.createElement("div");
+            toolbar.className = "ia-canvas-zoom-toolbar";
+            toolbar.innerHTML = `
+                <button type="button" data-ia-zoom="out" title="Zoom out">-</button>
+                <span class="ia-canvas-zoom-value">100%</span>
+                <button type="button" data-ia-zoom="in" title="Zoom in">+</button>
+                <button type="button" data-ia-zoom="fit" title="Fit longest side">Fit</button>
+                <button type="button" data-ia-zoom="actual" title="Actual size">100</button>
+            `;
+
+            toolbar.addEventListener("click", event => {
+                const button = event.target.closest("button[data-ia-zoom]");
+                if (!button) return;
+                event.preventDefault();
+                event.stopPropagation();
+
+                const action = button.dataset.iaZoom;
+                if (action === "out") zoomBy(1 / ZOOM_STEP);
+                else if (action === "in") zoomBy(ZOOM_STEP);
+                else if (action === "fit") resetZoom();
+                else if (action === "actual") {
+                    state.userZoomed = true;
+                    setZoom(1);
+                }
+            });
+
+            targetElement.appendChild(toolbar);
+        }
 
         function fitToScreen() {
             const inFs = document.fullscreenElement === targetElement
@@ -403,7 +817,7 @@ onUiLoaded(async () => {
             }
         }
 
-        function resetZoom() {
+        function resetFullscreenAndZoom() {
             const inFs = document.fullscreenElement === targetElement
                 || document.webkitFullscreenElement === targetElement;
             if (inFs) {
@@ -413,12 +827,13 @@ onUiLoaded(async () => {
             targetElement.style.transform = "";
             targetElement.style.width = null;
             targetElement.style.height = null;
+            resetZoom();
         }
 
         // Reset layout when a new file is opened (file input is inside the block)
         const fileInput = gradioApp().querySelector(`${elemId} input[type="file"]`);
         if (fileInput) {
-            fileInput.addEventListener("click", resetZoom);
+            fileInput.addEventListener("click", resetFullscreenAndZoom);
         }
 
         function handleKeyDown(event) {
@@ -436,7 +851,7 @@ onUiLoaded(async () => {
 
             const k = event.key.toLowerCase();
             let action = null;
-            if (k === HOTKEY_RESET) action = resetZoom;
+            if (k === HOTKEY_RESET) action = resetFullscreenAndZoom;
             else if (k === HOTKEY_FULLSCREEN) action = fitToScreen;
 
             if (action) {
@@ -463,6 +878,40 @@ onUiLoaded(async () => {
 
         targetElement.addEventListener("pointerenter", onPointerEnter, { passive: true });
         targetElement.addEventListener("pointerleave", onPointerLeave, { passive: true });
+
+        targetElement.addEventListener("wheel", event => {
+            const {wrap} = getParts();
+            if (!wrap || !wrap.contains(event.target)) return;
+
+            const delta = event.deltaY || event.deltaX;
+            if (!delta) return;
+
+            event.preventDefault();
+            event.stopPropagation();
+            zoomBy(delta < 0 ? ZOOM_STEP : 1 / ZOOM_STEP, {
+                keepPoint: {
+                    x: event.clientX,
+                    y: event.clientY,
+                },
+            });
+        }, { passive: false });
+
+        const observer = new MutationObserver(() => {
+            refreshBaseSize();
+            scheduleFit();
+        });
+        observer.observe(targetElement, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["width", "height"],
+        });
+
+        ensureToolbar();
+        scheduleFit(true);
+
+        if (!window.__iaInpaintFitEditors) window.__iaInpaintFitEditors = [];
+        window.__iaInpaintFitEditors.push(() => scheduleFit(true));
     }
 
     applyZoomAndPan(elementIDs.ia_sam_image);
@@ -471,4 +920,9 @@ onUiLoaded(async () => {
     // applyZoomAndPan(elementIDs.ia_cleaner_out_image);
     // applyZoomAndPan(elementIDs.ia_webui_out_image);
     // applyZoomAndPan(elementIDs.ia_cn_out_image);
+
+    window.inpaintAnything_fitEditors = function() {
+        if (!window.__iaInpaintFitEditors) return;
+        for (const fit of window.__iaInpaintFitEditors) fit();
+    };
 });

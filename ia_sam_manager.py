@@ -7,6 +7,7 @@ from modules import devices
 
 from fast_sam import FastSamAutomaticMaskGenerator, fast_sam_model_registry
 from ia_check_versions import ia_check_versions
+from ia_checkpoint_utils import assert_readable_torch_checkpoint
 from ia_config import get_webui_setting
 from ia_logging import ia_logging
 from ia_threading import torch_default_load_cd
@@ -116,6 +117,7 @@ def get_sam_mask_generator(sam_checkpoint, anime_style_chk=False):
             sam2_gen_kwargs.update(dict(points_per_side=32, points_per_batch=64, crop_n_points_downscale_factor=1))
 
     if os.path.isfile(sam_checkpoint):
+        assert_readable_torch_checkpoint(sam_checkpoint)
         sam = sam_model_registry_local[model_type](checkpoint=sam_checkpoint)
         if platform.system() == "Darwin":
             if "FastSAM" in os.path.basename(sam_checkpoint) or not ia_check_versions.torch_mps_is_available:
@@ -166,6 +168,7 @@ def get_sam_predictor(sam_checkpoint):
         SamPredictorLocal = SamPredictor
 
     if os.path.isfile(sam_checkpoint):
+        assert_readable_torch_checkpoint(sam_checkpoint)
         sam = sam_model_registry_local[model_type](checkpoint=sam_checkpoint)
         if platform.system() == "Darwin":
             if "FastSAM" in os.path.basename(sam_checkpoint) or not ia_check_versions.torch_mps_is_available:
